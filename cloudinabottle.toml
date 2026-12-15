@@ -1,6 +1,6 @@
 [app]
 name = "calibre-web"
-version = "1.0.1"
+version = "1.1.0"
 release_tag_format = "semver"
 description = "Calibre-Web ebook server with Cloud in a Bottle owner SSO"
 

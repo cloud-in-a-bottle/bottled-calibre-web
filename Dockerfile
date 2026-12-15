@@ -2,7 +2,7 @@
 # release (0.6.27) and LSIO's build number (-ls406), so we get reproducible
 # rebuilds rather than chasing `latest`. Bump deliberately when needed.
 # The digest (multi-arch index) is what is enforced; keep the tag beside it.
-FROM lscr.io/linuxserver/calibre-web:0.6.27-ls406@sha256:b206b791d77b731203fb47b5733d055c8d4ebd7c9fa59a4569a5d6a2b3ebda54
+FROM lscr.io/linuxserver/calibre-web:0.6.27-ls413@sha256:1b7f45f085134ffef3e64213a0a63d4f904919ea5c45bb556be5287ee6fa9134
 
 # OpenHost bind-mounts the app's persistent data dir at
 # /data/app_data/calibre-web inside the container. The LSIO base image
