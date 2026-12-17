@@ -1,6 +1,7 @@
 """Exercise first-run user journeys through a real browser and router."""
 
 import re
+import secrets
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
@@ -49,6 +50,36 @@ def test_owner_and_reader_first_run(stack: OpenhostStack, page: Page) -> None:
         expect(anonymous.locator('input[name="password"]')).to_be_visible()
         anonymous.goto(f"{stack.url}/admin/view")
         expect(anonymous).to_have_url(re.compile(r"/login(?:\?|$)"))
+    finally:
+        reader.close()
+
+
+def test_invited_reader_signs_in_without_owner_identity(stack: OpenhostStack, page: Page) -> None:
+    stack.playwright_login(page)
+    page.goto(f"{stack.url}/admin/user/new")
+    password = "Aa0!" + secrets.token_urlsafe(18)
+    page.locator("#name").fill("reader-browser")
+    page.locator("#email").fill("reader-browser@example.org")
+    page.locator("#password").fill(password)
+    page.locator("#download_role").check()
+    page.locator("#viewer_role").check()
+    with page.expect_response(lambda response: response.url.endswith("/admin/user/new") and response.request.method == "POST") as submitted:
+        page.locator("#user_submit").click()
+    assert submitted.value.status < 400
+    page.goto(f"{stack.url}/admin/view")
+    expect(page.get_by_text("reader-browser", exact=True)).to_be_visible()
+
+    reader = page.context.browser.new_context()
+    try:
+        anonymous = reader.new_page()
+        anonymous.goto(f"{stack.url}/login")
+        anonymous.locator('input[name="username"]').fill("reader-browser")
+        anonymous.locator('input[name="password"]').fill(password)
+        anonymous.get_by_role("button", name="Login").click()
+        expect(anonymous).to_have_url(re.compile(r"/$"))
+        expect(anonymous.locator("#top_user")).to_contain_text("reader-browser")
+        expect(anonymous.locator("#form-upload")).to_have_count(0)
+        assert anonymous.goto(f"{stack.url}/admin/view").status == 403
     finally:
         reader.close()
 
