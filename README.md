@@ -75,18 +75,18 @@ admin UI.
   auth-proxy ever gets wedged and you can't log in via SSO, this is
   your escape hatch — read the file from the host (the Cloud in a Bottle shell,
   `cat $OPENHOST_APP_DATA_DIR/config/admin-password.txt`) and use the
-  password at `/login`.
+  password at `/login`. The file has two lines: `admin`, then the password.
 
 ## Manifest
 
 | key | value | rationale |
 |---|---|---|
 | `port` | 8080 | The auth-proxy sidecar's listen port. Calibre-Web itself runs on `127.0.0.1:8083` inside the container. |
-| `health_check` | `/robots.txt` | Cheapest 200-OK route Calibre-Web serves to anonymous traffic. |
+| `health_check` | `/login` | An explicit 200-OK route Calibre-Web serves to anonymous traffic. |
 | `public_paths` | `["/"]` | Calibre-Web mediates auth itself, so the entire app needs to be reachable. |
 | `app_data` | `true` | Library files + settings db. |
 | `memory_mb` | 768 | Calibre-Web + ImageMagick (cover thumbnails) + Python. |
-| `cpu_millicores` | 500 | Spikes during cover thumbnail generation. |
+| `cpu_cores` | 0.5 | Spikes during cover thumbnail generation. |
 
 `cloudinabottle.toml` sets `prebuilt_image`, so Cloud in a Bottle pulls our signed prebuilt image (built by CI from each release tag) instead of building the Dockerfile. To fork and modify this app, comment out `prebuilt_image` so your instance builds from source.
 
