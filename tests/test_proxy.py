@@ -1,7 +1,7 @@
 """Exercise the sidecar over HTTP without needing a running Bottle."""
 
 from http.client import HTTPConnection
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from unittest import TestCase
 from wsgiref.simple_server import make_server
@@ -23,7 +23,7 @@ class ProxyTest(TestCase):
 
         def upstream(env, respond):
             body = env['wsgi.input'].read(int(env['CONTENT_LENGTH'] or 0))
-            self.received.append((env.get('HTTP_X_OPENHOST_USER'), body))
+            self.received.append((env.get('HTTP_X_OPENHOST_USER'), body, env.get('HTTP_X_PRIVATE')))
             respond('200 OK', [('Content-Length', '0')])
             return []
 
@@ -50,10 +50,36 @@ class ProxyTest(TestCase):
         headers = [('Content-Length', '3'), ('X_OpenHost-User', 'other')]
         self.assertEqual(self.post(*headers), 200)
         self.assertEqual(self.post(*headers, ('X-OpenHost-Is-Owner', 'true')), 200)
-        self.assertEqual(self.received, [(None, b'abc'), ('admin', b'abc')])
+        self.assertEqual(self.received, [(None, b'abc', None), ('admin', b'abc', None)])
 
     def test_invalid_framing_never_reaches_upstream(self):
         self.assertEqual(self.post(('Content-Length', '2'), ('Content-Length', '3')), 400)
         self.assertEqual(self.post(('Content-Length', '+3')), 400)
         self.assertEqual(self.post(('Transfer-Encoding', 'identity'), ('Transfer-Encoding', 'chunked')), 501)
         self.assertEqual(self.received, [])
+
+    def test_connection_nominated_header_is_not_forwarded(self):
+        self.assertEqual(self.post(('Content-Length', '3'), ('Connection', 'X-Private'), ('X-Private', 'secret')), 200)
+        self.assertEqual(self.received, [(None, b'abc', None)])
+
+    def test_short_download_is_gateway_error(self):
+        class Truncated(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', '9')
+                self.end_headers()
+                self.wfile.write(b'abc')
+
+        # Replace the usual upstream for this request with one that lies
+        # about the body length and closes after three bytes.
+        class Handler(AuthProxyHandler):
+            upstream_port = self.start(ThreadingHTTPServer(('127.0.0.1', 0), Truncated))
+
+        proxy_port = self.start(ThreadingHTTPServer(('127.0.0.1', 0), Handler))
+        conn = HTTPConnection('127.0.0.1', proxy_port, timeout=3)
+        try:
+            conn.request('GET', '/book.epub')
+            with conn.getresponse() as response:
+                self.assertEqual(response.status, 502)
+        finally:
+            conn.close()

@@ -206,9 +206,16 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
         # below and set a fresh Content-Length from the actual bytes we
         # send. Forwarding the client's Content-Length or Transfer-Encoding
         # would confuse the upstream when the two disagree.
+        connection_tokens = {
+            token.strip().lower()
+            for value in self.headers.get_all("Connection", [])
+            for token in value.split(",")
+            if token.strip()
+        }
         cleaned_headers = _strip_headers(
             self.headers.items(),
             HOP_BY_HOP_HEADERS
+            | connection_tokens
             | {
                 AUTH_HEADER_NAME.lower(),
                 OWNER_HEADER_NAME.lower(),
@@ -359,6 +366,7 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
             # could otherwise exhaust container RAM. `read(MAX_BODY_BYTES + 1)`
             # lets us distinguish "cap reached, probably more available"
             # from "legitimate body just under the cap".
+            expected_length = upstream.length
             try:
                 payload = upstream.read(self.MAX_BODY_BYTES + 1)
             except (OSError, http.client.HTTPException) as exc:
@@ -380,6 +388,13 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
                 )
                 self._safe_send_error(502, "upstream response too large")
                 return
+            # read(n) may return fewer bytes than the advertised length
+            # without raising IncompleteRead. Never send a successful but
+            # unusable partial ebook download to a client.
+            if expected_length is not None and len(payload) != expected_length:
+                log.warning("upstream response truncated: expected %d, got %d", expected_length, len(payload))
+                self._safe_send_error(502, "incomplete upstream response")
+                return
 
             # Forward upstream's status + headers. We leave upstream's
             # Content-Length intact because for HEAD it's the only way the
@@ -396,8 +411,15 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
             reason = upstream.reason or ""
             try:
                 self.send_response(upstream.status, reason)
+                response_connection_tokens = {
+                    token.strip().lower()
+                    for key, value in upstream.getheaders()
+                    if key.lower() == "connection"
+                    for token in value.split(",")
+                    if token.strip()
+                }
                 for key, value in upstream.getheaders():
-                    if key.lower() in HOP_BY_HOP_HEADERS:
+                    if key.lower() in HOP_BY_HOP_HEADERS | response_connection_tokens:
                         continue
                     self.send_header(key, value)
                 self.end_headers()
