@@ -108,7 +108,9 @@ def _strip_headers(
     headers: Iterable[tuple[str, str]], drop: AbstractSet[str]
 ) -> list[tuple[str, str]]:
     drop_lower = {h.lower() for h in drop}
-    return [(k, v) for k, v in headers if k.lower() not in drop_lower]
+    # WSGI maps both hyphens and underscores to underscores. Compare in
+    # the same namespace without rewriting any headers we keep.
+    return [(k, v) for k, v in headers if k.lower().replace("_", "-") not in drop_lower]
 
 
 class AuthProxyHandler(BaseHTTPRequestHandler):
@@ -250,21 +252,25 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
         # semantic issue is "we do not implement this transfer-coding", not
         # "please add Content-Length and try again" (which 411 would imply
         # and which would send a client into a retry loop).
-        transfer_encoding = self.headers.get("Transfer-Encoding", "").lower().strip()
-        if transfer_encoding and transfer_encoding != "identity":
+        encodings = self.headers.get_all("Transfer-Encoding", [])
+        if any(value.strip().lower() != "identity" for value in encodings):
             self._safe_send_error(501, "Transfer-Encoding not supported")
             return
 
         body: bytes | None = None
-        content_length_header = self.headers.get("Content-Length")
-        if content_length_header:
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) > 1:
+            self._safe_send_error(400, "multiple Content-Length headers")
+            return
+        if lengths:
+            content_length_header = lengths[0].strip()
+            if not content_length_header.isascii() or not content_length_header.isdecimal():
+                self._safe_send_error(400, "invalid Content-Length")
+                return
             try:
                 length = int(content_length_header)
             except ValueError:
                 self._safe_send_error(400, "invalid Content-Length")
-                return
-            if length < 0:
-                self._safe_send_error(400, "negative Content-Length")
                 return
             if length > self.MAX_BODY_BYTES:
                 # Reject before allocating. Without this cap a hostile
