@@ -4,9 +4,8 @@ import re
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
-from playwright.sync_api import Page, expect
-
 from openhost_test_harness import OpenhostStack
+from playwright.sync_api import Page, expect
 
 
 def _sample_epub() -> bytes:
