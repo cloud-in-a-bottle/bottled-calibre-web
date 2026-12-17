@@ -46,7 +46,7 @@ def test_owner_and_reader_first_run(stack: OpenhostStack, page: Page) -> None:
     try:
         anonymous = reader.new_page()
         anonymous.goto(stack.url)
-        expect(anonymous).to_have_url(re.compile(r"/login$"))
+        expect(anonymous).to_have_url(re.compile(r"/login(?:\?|$)"))
         expect(anonymous.locator('input[name="password"]')).to_be_visible()
         anonymous.goto(f"{stack.url}/admin/view")
         expect(anonymous).to_have_url(re.compile(r"/login(?:\?|$)"))
@@ -67,3 +67,6 @@ def test_upload_and_download_book(stack: OpenhostStack, page: Page) -> None:
         page.evaluate("url => { window.location.href = url; }", f"{stack.url}/download/{book_id.group(1)}/epub")
     saved = download.value
     assert saved.suggested_filename.endswith(".epub")
+    with ZipFile(saved.path()) as epub:
+        assert epub.testzip() is None
+        assert epub.read("mimetype") == b"application/epub+zip"
