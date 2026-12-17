@@ -231,7 +231,7 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
         # links to 127.0.0.1:8084 instead of the public hostname.
         #
         # Some inbound requests (e.g. the OpenHost router's own liveness
-        # probe to /robots.txt) won't have X-Forwarded-Host set. We fall
+        # probe to /login) won't have X-Forwarded-Host set. We fall
         # back to letting http.client set its default Host (which points
         # at the loopback target) so the upstream still gets a valid
         # Host field — RFC 7230 §5.4 requires one and Flask raises
