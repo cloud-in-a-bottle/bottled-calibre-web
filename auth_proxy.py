@@ -108,7 +108,20 @@ def _strip_headers(
     headers: Iterable[tuple[str, str]], drop: AbstractSet[str]
 ) -> list[tuple[str, str]]:
     drop_lower = {h.lower() for h in drop}
-    return [(k, v) for k, v in headers if k.lower() not in drop_lower]
+    # WSGI maps both hyphens and underscores to underscores. Compare in
+    # the same namespace without rewriting any headers we keep.
+    return [(k, v) for k, v in headers if k.lower().replace("_", "-") not in drop_lower]
+
+
+def _connection_tokens(headers: Iterable[tuple[str, str]]) -> set[str]:
+    """Names nominated by Connection, normalized the same way as WSGI headers."""
+    return {
+        token.strip().lower().replace("_", "-")
+        for name, value in headers
+        if name.lower().replace("_", "-") == "connection"
+        for token in value.split(",")
+        if token.strip()
+    }
 
 
 class AuthProxyHandler(BaseHTTPRequestHandler):
@@ -204,9 +217,11 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
         # below and set a fresh Content-Length from the actual bytes we
         # send. Forwarding the client's Content-Length or Transfer-Encoding
         # would confuse the upstream when the two disagree.
+        connection_tokens = _connection_tokens(self.headers.items())
         cleaned_headers = _strip_headers(
             self.headers.items(),
             HOP_BY_HOP_HEADERS
+            | connection_tokens
             | {
                 AUTH_HEADER_NAME.lower(),
                 OWNER_HEADER_NAME.lower(),
@@ -222,7 +237,7 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
         # links to 127.0.0.1:8084 instead of the public hostname.
         #
         # Some inbound requests (e.g. the OpenHost router's own liveness
-        # probe to /robots.txt) won't have X-Forwarded-Host set. We fall
+        # probe to /login) won't have X-Forwarded-Host set. We fall
         # back to letting http.client set its default Host (which points
         # at the loopback target) so the upstream still gets a valid
         # Host field — RFC 7230 §5.4 requires one and Flask raises
@@ -250,21 +265,25 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
         # semantic issue is "we do not implement this transfer-coding", not
         # "please add Content-Length and try again" (which 411 would imply
         # and which would send a client into a retry loop).
-        transfer_encoding = self.headers.get("Transfer-Encoding", "").lower().strip()
-        if transfer_encoding and transfer_encoding != "identity":
+        encodings = self.headers.get_all("Transfer-Encoding", [])
+        if any(value.strip().lower() != "identity" for value in encodings):
             self._safe_send_error(501, "Transfer-Encoding not supported")
             return
 
         body: bytes | None = None
-        content_length_header = self.headers.get("Content-Length")
-        if content_length_header:
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) > 1:
+            self._safe_send_error(400, "multiple Content-Length headers")
+            return
+        if lengths:
+            content_length_header = lengths[0].strip()
+            if not content_length_header.isascii() or not content_length_header.isdecimal():
+                self._safe_send_error(400, "invalid Content-Length")
+                return
             try:
                 length = int(content_length_header)
             except ValueError:
                 self._safe_send_error(400, "invalid Content-Length")
-                return
-            if length < 0:
-                self._safe_send_error(400, "negative Content-Length")
                 return
             if length > self.MAX_BODY_BYTES:
                 # Reject before allocating. Without this cap a hostile
@@ -353,6 +372,7 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
             # could otherwise exhaust container RAM. `read(MAX_BODY_BYTES + 1)`
             # lets us distinguish "cap reached, probably more available"
             # from "legitimate body just under the cap".
+            expected_length = upstream.length
             try:
                 payload = upstream.read(self.MAX_BODY_BYTES + 1)
             except (OSError, http.client.HTTPException) as exc:
@@ -374,6 +394,13 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
                 )
                 self._safe_send_error(502, "upstream response too large")
                 return
+            # read(n) may return fewer bytes than the advertised length
+            # without raising IncompleteRead. Never send a successful but
+            # unusable partial ebook download to a client.
+            if expected_length is not None and len(payload) != expected_length:
+                log.warning("upstream response truncated: expected %d, got %d", expected_length, len(payload))
+                self._safe_send_error(502, "incomplete upstream response")
+                return
 
             # Forward upstream's status + headers. We leave upstream's
             # Content-Length intact because for HEAD it's the only way the
@@ -390,8 +417,10 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
             reason = upstream.reason or ""
             try:
                 self.send_response(upstream.status, reason)
-                for key, value in upstream.getheaders():
-                    if key.lower() in HOP_BY_HOP_HEADERS:
+                response_headers = upstream.getheaders()
+                response_connection_tokens = _connection_tokens(response_headers)
+                for key, value in response_headers:
+                    if key.lower().replace("_", "-") in HOP_BY_HOP_HEADERS | response_connection_tokens:
                         continue
                     self.send_header(key, value)
                 self.end_headers()

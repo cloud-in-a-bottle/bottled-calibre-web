@@ -1,5 +1,5 @@
 # Pinned LSIO Calibre-Web image. Tag includes both the upstream Calibre-Web
-# release (0.6.27) and LSIO's build number (-ls406), so we get reproducible
+# release (0.6.27) and LSIO's build number (-ls413), so we get reproducible
 # rebuilds rather than chasing `latest`. Bump deliberately when needed.
 # The digest (multi-arch index) is what is enforced; keep the tag beside it.
 FROM lscr.io/linuxserver/calibre-web:0.6.27-ls413@sha256:1b7f45f085134ffef3e64213a0a63d4f904919ea5c45bb556be5287ee6fa9134
