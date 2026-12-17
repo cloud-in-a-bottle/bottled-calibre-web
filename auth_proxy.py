@@ -113,6 +113,17 @@ def _strip_headers(
     return [(k, v) for k, v in headers if k.lower().replace("_", "-") not in drop_lower]
 
 
+def _connection_tokens(headers: Iterable[tuple[str, str]]) -> set[str]:
+    """Names nominated by Connection, normalized the same way as WSGI headers."""
+    return {
+        token.strip().lower().replace("_", "-")
+        for name, value in headers
+        if name.lower().replace("_", "-") == "connection"
+        for token in value.split(",")
+        if token.strip()
+    }
+
+
 class AuthProxyHandler(BaseHTTPRequestHandler):
     upstream_host: str = "127.0.0.1"
     upstream_port: int = 8083
@@ -206,12 +217,7 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
         # below and set a fresh Content-Length from the actual bytes we
         # send. Forwarding the client's Content-Length or Transfer-Encoding
         # would confuse the upstream when the two disagree.
-        connection_tokens = {
-            token.strip().lower().replace("_", "-")
-            for value in self.headers.get_all("Connection", [])
-            for token in value.split(",")
-            if token.strip()
-        }
+        connection_tokens = _connection_tokens(self.headers.items())
         cleaned_headers = _strip_headers(
             self.headers.items(),
             HOP_BY_HOP_HEADERS
@@ -411,14 +417,9 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
             reason = upstream.reason or ""
             try:
                 self.send_response(upstream.status, reason)
-                response_connection_tokens = {
-                    token.strip().lower().replace("_", "-")
-                    for key, value in upstream.getheaders()
-                    if key.lower() == "connection"
-                    for token in value.split(",")
-                    if token.strip()
-                }
-                for key, value in upstream.getheaders():
+                response_headers = upstream.getheaders()
+                response_connection_tokens = _connection_tokens(response_headers)
+                for key, value in response_headers:
                     if key.lower().replace("_", "-") in HOP_BY_HOP_HEADERS | response_connection_tokens:
                         continue
                     self.send_header(key, value)
