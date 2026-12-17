@@ -60,7 +60,8 @@ class ProxyTest(TestCase):
 
     def test_connection_nominated_header_is_not_forwarded(self):
         self.assertEqual(self.post(('Content-Length', '3'), ('Connection', 'X-Private'), ('X-Private', 'secret')), 200)
-        self.assertEqual(self.received, [(None, b'abc', None)])
+        self.assertEqual(self.post(('Content-Length', '3'), ('Connection', 'X_Private'), ('X_Private', 'secret')), 200)
+        self.assertEqual(self.received, [(None, b'abc', None), (None, b'abc', None)])
 
     def test_short_download_is_gateway_error(self):
         class Truncated(BaseHTTPRequestHandler):
@@ -81,5 +82,27 @@ class ProxyTest(TestCase):
             conn.request('GET', '/book.epub')
             with conn.getresponse() as response:
                 self.assertEqual(response.status, 502)
+        finally:
+            conn.close()
+
+    def test_connection_nominated_response_header_is_not_forwarded(self):
+        class Upstream(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', '0')
+                self.send_header('Connection', 'X_Private')
+                self.send_header('X_Private', 'secret')
+                self.end_headers()
+
+        class Handler(AuthProxyHandler):
+            upstream_port = self.start(ThreadingHTTPServer(('127.0.0.1', 0), Upstream))
+
+        proxy_port = self.start(ThreadingHTTPServer(('127.0.0.1', 0), Handler))
+        conn = HTTPConnection('127.0.0.1', proxy_port, timeout=3)
+        try:
+            conn.request('GET', '/')
+            with conn.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                self.assertIsNone(response.getheader('X_Private'))
         finally:
             conn.close()

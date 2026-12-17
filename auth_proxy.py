@@ -207,7 +207,7 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
         # send. Forwarding the client's Content-Length or Transfer-Encoding
         # would confuse the upstream when the two disagree.
         connection_tokens = {
-            token.strip().lower()
+            token.strip().lower().replace("_", "-")
             for value in self.headers.get_all("Connection", [])
             for token in value.split(",")
             if token.strip()
@@ -412,14 +412,14 @@ class AuthProxyHandler(BaseHTTPRequestHandler):
             try:
                 self.send_response(upstream.status, reason)
                 response_connection_tokens = {
-                    token.strip().lower()
+                    token.strip().lower().replace("_", "-")
                     for key, value in upstream.getheaders()
                     if key.lower() == "connection"
                     for token in value.split(",")
                     if token.strip()
                 }
                 for key, value in upstream.getheaders():
-                    if key.lower() in HOP_BY_HOP_HEADERS | response_connection_tokens:
+                    if key.lower().replace("_", "-") in HOP_BY_HOP_HEADERS | response_connection_tokens:
                         continue
                     self.send_header(key, value)
                 self.end_headers()
