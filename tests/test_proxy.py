@@ -108,3 +108,24 @@ class ProxyTest(TestCase):
                 self.assertIsNone(response.getheader('Connection'))
         finally:
             conn.close()
+
+    def test_head_preserves_book_length_without_body(self):
+        class Upstream(BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                self.send_response(200)
+                self.send_header('Content-Length', '9')
+                self.end_headers()
+
+        class Handler(AuthProxyHandler):
+            upstream_port = self.start(ThreadingHTTPServer(('127.0.0.1', 0), Upstream))
+
+        proxy_port = self.start(ThreadingHTTPServer(('127.0.0.1', 0), Handler))
+        conn = HTTPConnection('127.0.0.1', proxy_port, timeout=3)
+        try:
+            conn.request('HEAD', '/book.epub')
+            with conn.getresponse() as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.getheader('Content-Length'), '9')
+                self.assertEqual(response.read(), b'')
+        finally:
+            conn.close()
